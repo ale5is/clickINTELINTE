@@ -19,12 +19,13 @@ jobs:
   build:
     name: PvZ ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Windows x64
-            runner: windows-latest
+            runner: windows-2022
             target: StandaloneWindows64
             method: PavoPvZ.Editor.BuildCI.BuildWindows
             artifact: PvZ-Windows-x64
@@ -34,7 +35,6 @@ jobs:
             method: PavoPvZ.Editor.BuildCI.BuildAndroid
             artifact: PvZ-Android-APK
     steps:
-      # Rebuild latest PvZ audit branch after compile-error fixes through 11b360dba9eb.
       - name: Checkout PvZ audit branch
         uses: actions/checkout@v4
         with:
@@ -73,6 +73,7 @@ jobs:
           targetPlatform: ${{ matrix.target }}
           buildMethod: ${{ matrix.method }}
           allowDirtyBuild: true
+          runAsHostUser: ${{ matrix.target == 'Android' }}
 
       - name: Validate and package Windows x64
         if: matrix.target == 'StandaloneWindows64'
@@ -92,11 +93,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s "PvZ/Builds/Android/PAVOPVZ.apk"
+          apk="PvZ/Builds/Android/PAVOPVZ.apk"
+          test -s "$apk"
           cd PvZ/Builds/Android
-          # Unity may leave Android output owned by root inside the container.
-          chmod -R u+rwX .
           sha256sum PAVOPVZ.apk > PAVOPVZ.apk.sha256
+          sha256sum --check PAVOPVZ.apk.sha256
 
       - name: Upload Windows test artifact
         if: matrix.target == 'StandaloneWindows64'
