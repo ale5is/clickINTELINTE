@@ -34,6 +34,7 @@ jobs:
             method: PavoPvZ.Editor.BuildCI.BuildAndroid
             artifact: PvZ-Android-APK
     steps:
+      # Rebuild latest PvZ audit branch after syntax correction 36893f66662f.
       - name: Checkout PvZ audit branch
         uses: actions/checkout@v4
         with:
