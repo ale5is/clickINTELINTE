@@ -1,0 +1,118 @@
+name: PvZ Windows and Android validation builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pvz-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: PvZ ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            target: StandaloneWindows64
+            method: PavoPvZ.Editor.BuildCI.BuildWindows
+            artifact: PvZ-Windows-x64
+          - name: Android APK
+            target: Android
+            method: PavoPvZ.Editor.BuildCI.BuildAndroid
+            artifact: PvZ-Android-APK
+
+    steps:
+      - name: Checkout PvZ audit branch
+        uses: actions/checkout@v4
+        with:
+          repository: ale5is/pvzecopavo
+          ref: repair/full-project-audit
+          path: PvZ
+          lfs: true
+          fetch-depth: 1
+
+      - name: Validate Unity credentials
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [[ -n "$UNITY_LICENSE" ]]; then
+            echo "Using UNITY_LICENSE file authentication."
+          elif [[ -n "$UNITY_EMAIL" && -n "$UNITY_PASSWORD" ]]; then
+            echo "Using Unity email/password activation."
+          else
+            echo "::error::Configure either UNITY_LICENSE, or both UNITY_EMAIL and UNITY_PASSWORD in ale5is/clickINTELINTE."
+            exit 1
+          fi
+
+      - name: Build PvZ with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: PvZ
+          unityVersion: 2022.3.62f3
+          targetPlatform: ${{ matrix.target }}
+          buildMethod: ${{ matrix.method }}
+          runAsHostUser: true
+
+      - name: Validate and package Windows x64
+        if: matrix.target == 'StandaloneWindows64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_dir="PvZ/Builds/Windows"
+          test -s "$build_dir/PAVOPVZ.exe"
+          test -d "$build_dir/PAVOPVZ_Data"
+          # Package the complete Unity player directory, not only the EXE and Data.
+          # UnityPlayer.dll and scripting-backend support files are required at runtime.
+          mkdir -p PvZ/Builds
+          cd PvZ/Builds
+          zip -qr PvZ-Windows-x64.zip Windows
+          test -s PvZ-Windows-x64.zip
+          sha256sum PvZ-Windows-x64.zip > PvZ-Windows-x64.zip.sha256
+          sha256sum --check PvZ-Windows-x64.zip.sha256
+
+      - name: Validate Android APK and checksum
+        if: matrix.target == 'Android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="PvZ/Builds/Android/PAVOPVZ.apk"
+          test -s "$apk"
+          cd PvZ/Builds/Android
+          sha256sum PAVOPVZ.apk > PAVOPVZ.apk.sha256
+          sha256sum --check PAVOPVZ.apk.sha256
+
+      - name: Upload Windows test artifact
+        if: matrix.target == 'StandaloneWindows64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PvZ-Windows-x64
+          path: |
+            PvZ/Builds/PvZ-Windows-x64.zip
+            PvZ/Builds/PvZ-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Android test artifact
+        if: matrix.target == 'Android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PvZ-Android-APK
+          path: |
+            PvZ/Builds/Android/PAVOPVZ.apk
+            PvZ/Builds/Android/PAVOPVZ.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
