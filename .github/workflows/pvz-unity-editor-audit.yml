@@ -1,0 +1,68 @@
+name: PvZ Unity Editor Audit (Click Inteligente license)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pvz-unity-editor-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Run PvZ read-only Editor audit using Click Inteligente Unity license
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Click Inteligente (license owner)
+        uses: actions/checkout@v4
+        with:
+          path: clickinteligente
+
+      - name: Checkout PvZ audit branch
+        uses: actions/checkout@v4
+        with:
+          repository: ale5is/pvzecopavo
+          ref: refactor/architecture-audit
+          path: pvz
+          lfs: true
+
+      - name: Validate Unity credentials are configured
+        shell: pwsh
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          $missing = @()
+          foreach ($name in @('UNITY_LICENSE', 'UNITY_EMAIL', 'UNITY_PASSWORD')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              $missing += $name
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error ("Missing Click Inteligente Actions secrets: " + ($missing -join ', '))
+            exit 1
+          }
+          Write-Host "Unity secrets are configured; values are not displayed."
+
+      - name: Run read-only PvZ audit inside Unity Editor
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: pvz
+          unityVersion: 2022.3.62f3
+          buildMethod: ProjectAuditRunner.RunBatch
+          customParameters: -nographics
+
+      - name: Upload PvZ Editor audit reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: pvz-unity-editor-audit
+          path: pvz/AuditReports/**
+          if-no-files-found: error
+          retention-days: 14
