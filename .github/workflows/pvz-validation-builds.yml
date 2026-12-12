@@ -1,4 +1,5 @@
 name: PvZ Windows and Android builds
+# Triggered rebuild: compile the current repair/full-project-audit branch from pvzecopavo.
 
 on:
   push:
