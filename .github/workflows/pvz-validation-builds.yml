@@ -94,6 +94,8 @@ jobs:
           set -euo pipefail
           test -s "PvZ/Builds/Android/PAVOPVZ.apk"
           cd PvZ/Builds/Android
+          # Unity may leave Android output owned by root inside the container.
+          chmod -R u+rwX .
           sha256sum PAVOPVZ.apk > PAVOPVZ.apk.sha256
 
       - name: Upload Windows test artifact
