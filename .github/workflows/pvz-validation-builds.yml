@@ -1,5 +1,5 @@
-name: PvZ Windows and Android builds
-# Triggered rebuild: compile the current repair/full-project-audit branch from pvzecopavo.
+name: PvZ Android APK validation build
+# Builds the current architecture-audit branch using the Unity credentials stored here.
 
 on:
   push:
@@ -13,36 +13,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: pvz-validation-from-click-${{ github.sha }}
+  group: pvz-android-validation-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: PvZ ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    name: PvZ Android APK
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x64
-            runner: ubuntu-22.04
-            target: StandaloneWindows64
-            method: PavoPvZ.Editor.BuildCI.BuildWindows
-            artifact: PvZ-Windows-x64
-          - name: Android APK
-            runner: ubuntu-22.04
-            target: Android
-            method: PavoPvZ.Editor.BuildCI.BuildAndroid
-            artifact: PvZ-Android-APK
     steps:
-      - name: Checkout PvZ audit branch
+      - name: Checkout PvZ architecture audit branch
         uses: actions/checkout@v4
         with:
           repository: ale5is/pvzecopavo
-          ref: repair/full-project-audit
+          ref: refactor/architecture-audit
           path: PvZ
           lfs: true
+
+      - name: Record exact source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C PvZ rev-parse HEAD | tee PvZ-source-commit.txt
+          git -C PvZ status --short
 
       - name: Validate Unity credentials from Click Inteligente repository
         shell: bash
@@ -62,7 +55,7 @@ jobs:
             exit 1
           fi
 
-      - name: Build PvZ with Unity
+      - name: Build PvZ Android with Unity
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -71,27 +64,12 @@ jobs:
         with:
           projectPath: PvZ
           unityVersion: 2022.3.62f3
-          targetPlatform: ${{ matrix.target }}
-          buildMethod: ${{ matrix.method }}
+          targetPlatform: Android
+          buildMethod: PavoPvZ.Editor.BuildCI.BuildAndroid
           allowDirtyBuild: true
           runAsHostUser: true
 
-      - name: Validate and package Windows x64
-        if: matrix.target == 'StandaloneWindows64'
-        shell: bash
-        run: |
-          set -euo pipefail
-          exe="PvZ/Builds/Windows/PAVOPVZ.exe"
-          data="PvZ/Builds/Windows/PAVOPVZ_Data"
-          test -s "$exe"
-          test -d "$data"
-          cd PvZ/Builds
-          zip -qr PvZ-Windows-x64.zip Windows/PAVOPVZ.exe Windows/PAVOPVZ_Data
-          sha256sum PvZ-Windows-x64.zip > PvZ-Windows-x64.zip.sha256
-          sha256sum --check PvZ-Windows-x64.zip.sha256
-
       - name: Validate Android APK and checksum
-        if: matrix.target == 'Android'
         shell: bash
         run: |
           set -euo pipefail
@@ -101,24 +79,13 @@ jobs:
           sha256sum PAVOPVZ.apk > PAVOPVZ.apk.sha256
           sha256sum --check PAVOPVZ.apk.sha256
 
-      - name: Upload Windows test artifact
-        if: matrix.target == 'StandaloneWindows64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: PvZ-Windows-x64
-          path: |
-            PvZ/Builds/PvZ-Windows-x64.zip
-            PvZ/Builds/PvZ-Windows-x64.zip.sha256
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Android test artifact
-        if: matrix.target == 'Android'
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PvZ-Android-APK
           path: |
             PvZ/Builds/Android/PAVOPVZ.apk
             PvZ/Builds/Android/PAVOPVZ.apk.sha256
+            PvZ-source-commit.txt
           if-no-files-found: error
           retention-days: 7
