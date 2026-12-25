@@ -1,0 +1,84 @@
+name: PvZ Android GLES2 build (Click Inteligente Unity license)
+
+on:
+  push:
+    branches:
+      - improve/click-inteligente-flow
+    paths:
+      - ".github/workflows/pvz-android-gles2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pvz-android-gles2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-pvz-android-gles2:
+    name: PvZ Android API 22 GLES2 (ARMv7 + ARM64)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout PvZ project
+        uses: actions/checkout@v4
+        with:
+          repository: ale5is/pvzecopavo
+          ref: refactor/architecture-audit
+          path: pvzecopavo
+          lfs: true
+
+      - name: Validate Unity credentials without printing them
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=0
+          for secret_name in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!secret_name}" ]; then
+              echo "::error::Missing required Click Inteligente Actions secret: ${secret_name}"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Build PvZ using Click Inteligente Unity license
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: pvzecopavo
+          unityVersion: 2022.3.62f3
+          targetPlatform: Android
+          buildMethod: PavoPvZ.Editor.BuildCI.BuildAndroidGLES2
+          allowDirtyBuild: true
+
+      - name: Validate APK and native architectures
+        shell: bash
+        working-directory: pvzecopavo
+        run: |
+          set -euo pipefail
+          apk="Builds/Android/PAVOPVZ-GLES2-validation.apk"
+          test -s "$apk"
+          mkdir -p Builds/Android
+          sha256sum "$apk" | tee "$apk.sha256"
+          unzip -l "$apk" | grep -E 'lib/armeabi-v7a/|lib/arm64-v8a/' | tee Builds/Android/native-abi-validation.txt
+          grep -q 'lib/armeabi-v7a/' Builds/Android/native-abi-validation.txt
+          grep -q 'lib/arm64-v8a/' Builds/Android/native-abi-validation.txt
+
+      - name: Upload PvZ Android GLES2 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pvz-android-gles2-armv7-arm64
+          path: |
+            pvzecopavo/Builds/Android/PAVOPVZ-GLES2-validation.apk
+            pvzecopavo/Builds/Android/PAVOPVZ-GLES2-validation.apk.sha256
+            pvzecopavo/Builds/Android/native-abi-validation.txt
+          if-no-files-found: error
+          retention-days: 14
