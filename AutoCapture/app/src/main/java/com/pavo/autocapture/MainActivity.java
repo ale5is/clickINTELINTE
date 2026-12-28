@@ -1,10 +1,12 @@
 package com.pavo.autocapture;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.widget.*;
 
@@ -26,6 +28,16 @@ public class MainActivity extends Activity {
         access.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))); root.addView(access);
         Button start = new Button(this); start.setText("INICIAR");
         start.setOnClickListener(v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this,"Primero permití mostrar sobre otras aplicaciones.",Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+getPackageName())));
+                return;
+            }
+            if (!isTapServiceEnabled()) {
+                Toast.makeText(this,"Primero activá el servicio de Accesibilidad de AutoCapture.",Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                return;
+            }
             long seconds; try { seconds=Long.parseLong(interval.getText().toString()); } catch(Exception e) { seconds=5; }
             getSharedPreferences("settings",MODE_PRIVATE).edit().putLong("interval",Math.max(1,Math.min(3600,seconds))).apply();
             MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -34,6 +46,18 @@ public class MainActivity extends Activity {
         Button stop = new Button(this); stop.setText("DETENER");
         stop.setOnClickListener(v -> stopService(new Intent(this,CaptureService.class))); root.addView(stop);
         setContentView(root);
+    }
+    private boolean isTapServiceEnabled() {
+        String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (TextUtils.isEmpty(enabled)) return false;
+        ComponentName expected = new ComponentName(this, TapAccessibilityService.class);
+        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+        splitter.setString(enabled);
+        for (String item : splitter) {
+            ComponentName actual = ComponentName.unflattenFromString(item);
+            if (expected.equals(actual)) return true;
+        }
+        return false;
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
