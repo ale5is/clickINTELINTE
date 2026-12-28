@@ -32,6 +32,11 @@ public class CaptureService extends Service {
     private VirtualDisplay display;
     private View tapMarker;
     private WindowManager windowManager;
+    private WindowManager.LayoutParams tapMarkerParams;
+    private boolean tapMarkerAttached;
+    private float tapMarkerX, tapMarkerY;
+    private String tapMarkerLabel;
+    private int tapMarkerAccent;
     private boolean prepared, running, busy, tapDispatchPending;
     private int width,height,density,successfulCaptures;
     private long intervalMs=5000L;
@@ -117,6 +122,15 @@ public class CaptureService extends Service {
 
     private void captureAttempt(int attempt) {
         if (!prepared || !running) { busy=false; return; }
+        // FLAG_SECURE is not consistently honored for application overlays by every
+        // Android 11 capture path. Remove the marker and allow SurfaceFlinger to
+        // publish a clean frame before asking MediaProjection for the image.
+        hideTapMarkerForCapture();
+        postCycle(() -> captureAttemptFrame(attempt),100L);
+    }
+
+    private void captureAttemptFrame(int attempt) {
+        if (!prepared || !running) { restoreTapMarkerAfterCapture(); busy=false; return; }
         Image image=null;
         Bitmap padded=null, frame=null, crop=null;
         try {
@@ -137,6 +151,8 @@ public class CaptureService extends Service {
             if (image!=null) image.close();
             if (padded!=null&&!padded.isRecycled()) padded.recycle();
             if (frame!=null&&!frame.isRecycled()) frame.recycle();
+            // Restore feedback only after the screenshot pixels have been copied.
+            restoreTapMarkerAfterCapture();
         }
         if (crop==null) { retryCapture(attempt,"No se obtuvo la zona de imagen"); return; }
         boolean saved=false;
@@ -322,15 +338,37 @@ public class CaptureService extends Service {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_SECURE,
                 PixelFormat.TRANSLUCENT);
             p.gravity=Gravity.TOP|Gravity.LEFT; p.x=Math.round(x-56f); p.y=Math.round(y-52f);
-            windowManager.addView(marker,p); tapMarker=marker;
+            tapMarker=marker; tapMarkerParams=p; tapMarkerX=x; tapMarkerY=y;
+            tapMarkerLabel=label; tapMarkerAccent=accentColor;
+            windowManager.addView(marker,p); tapMarkerAttached=true;
             DiagnosticLog.i(CaptureService.this,"Indicador visual mostrado: "+label+" en x="+Math.round(x)+" y="+Math.round(y));
         } catch(Exception e) { DiagnosticLog.e(CaptureService.this,"No se pudo mostrar el indicador de pulsación",e); }
     }
 
+    private void hideTapMarkerForCapture() {
+        if (tapMarker==null || !tapMarkerAttached || windowManager==null) return;
+        try {
+            windowManager.removeView(tapMarker);
+            tapMarkerAttached=false;
+            DiagnosticLog.i(CaptureService.this,"Indicador PRESIONANDO ocultado temporalmente para excluirlo de la captura");
+        } catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo ocultar el indicador antes de capturar",e); }
+    }
+
+    private void restoreTapMarkerAfterCapture() {
+        if (tapMarker==null || tapMarkerAttached || windowManager==null || !running) return;
+        try {
+            windowManager.addView(tapMarker,tapMarkerParams);
+            tapMarkerAttached=true;
+            DiagnosticLog.i(CaptureService.this,"Indicador PRESIONANDO restaurado después de copiar el fotograma");
+        } catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo restaurar el indicador después de capturar",e); }
+    }
+
     private void removeTapMarker() {
-        if (tapMarker==null||windowManager==null) return;
-        try { windowManager.removeView(tapMarker); } catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo quitar la marca",e); }
-        tapMarker=null;
+        if (tapMarker==null) return;
+        if (tapMarkerAttached && windowManager!=null) {
+            try { windowManager.removeView(tapMarker); } catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo quitar la marca",e); }
+        }
+        tapMarker=null; tapMarkerParams=null; tapMarkerAttached=false;
     }
 
     private boolean save(Bitmap bitmap)throws Exception {
