@@ -3,6 +3,7 @@ package com.pavo.autocapture;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -12,7 +13,8 @@ import java.util.function.Consumer;
 
 public class TapAccessibilityService extends AccessibilityService {
     private static final String TAG="AutoCapture";
-    private static final long HOLD_SEGMENT_MS=10000L;
+    private static final long HOLD_SEGMENT_MS=1000L;
+    private static final long HOLD_CALLBACK_TOLERANCE_MS=150L;
     public static volatile TapAccessibilityService instance;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean gestureInFlight;
@@ -46,12 +48,17 @@ public class TapAccessibilityService extends AccessibilityService {
             DiagnosticLog.e(TapAccessibilityService.this,"No se inicia la pulsación sostenida: hay otro gesto activo");
             return false;
         }
-        // A moveTo-only path has zero geometric length. Android may treat that
-        // as an instantaneous tap even when duration is 10 seconds, so the
-        // onCompleted callback arrives immediately and the continuation is
-        // cancelled. Use a sub-pixel out-and-back path: it has non-zero length
-        // for GestureDescription but returns to the exact configured point.
+        // Android treats a zero-length path as a tap; sub-pixel paths can also
+        // collapse after coordinate quantization on some devices. Move two
+        // physical pixels out and back, ending at the exact configured point.
         holdPath=createStationaryHoldPath(x,y);
+        float pathLength=new PathMeasure(holdPath,false).getLength();
+        if(pathLength<3.5f) {
+            DiagnosticLog.e(TapAccessibilityService.this,"Recorrido de pulsación inválido: "+pathLength+" px");
+            holdPath=null;
+            return false;
+        }
+        DiagnosticLog.i(TapAccessibilityService.this,"Recorrido de pulsación validado: "+pathLength+" px; segmento="+HOLD_SEGMENT_MS+" ms");
         holdStroke=new GestureDescription.StrokeDescription(holdPath,0,HOLD_SEGMENT_MS,true);
         holdFailureCallback=failureCallback;
         holdReleaseCallback=null;
@@ -66,15 +73,19 @@ public class TapAccessibilityService extends AccessibilityService {
     }
 
     private Path createStationaryHoldPath(float x,float y) {
+        float displayWidth=getResources().getDisplayMetrics().widthPixels;
+        float offsetX=(x+2f<displayWidth)?x+2f:x-2f;
+        if(offsetX<0f) offsetX=x+2f;
         Path path=new Path();
         path.moveTo(x,y);
-        path.lineTo(x+0.25f,y);
+        path.lineTo(offsetX,y);
         path.lineTo(x,y);
         return path;
     }
 
     private boolean dispatchHoldSegment(GestureDescription.StrokeDescription stroke) {
         holdDispatchPending=true;
+        final long dispatchedAt=android.os.SystemClock.elapsedRealtime();
         boolean accepted;
         try {
             accepted=dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
@@ -82,7 +93,13 @@ public class TapAccessibilityService extends AccessibilityService {
                     @Override public void onCompleted(GestureDescription completed) {
                         if (!holdActive || holdStroke!=stroke) return;
                         holdDispatchPending=false;
-                        DiagnosticLog.i(TapAccessibilityService.this,"Segmento de pulsación completado; el contacto continúa activo");
+                        long elapsed=android.os.SystemClock.elapsedRealtime()-dispatchedAt;
+                        if(elapsed < HOLD_SEGMENT_MS-HOLD_CALLBACK_TOLERANCE_MS) {
+                            DiagnosticLog.e(TapAccessibilityService.this,"Android completó prematuramente el segmento de pulsación ("+elapsed+" ms de "+HOLD_SEGMENT_MS+" ms); se cancela el ciclo para evitar un toque instantáneo");
+                            failHold();
+                            return;
+                        }
+                        DiagnosticLog.i(TapAccessibilityService.this,"Segmento de pulsación completado tras "+elapsed+" ms; el contacto continúa activo");
                         if (holdReleaseRequested) dispatchReleaseSegment(stroke);
                         else dispatchNextHoldSegment(stroke);
                     }
