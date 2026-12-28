@@ -37,6 +37,8 @@ public class FloatingControlService extends Service {
         ensureForeground();
         if (ACTION_RUNNING.equals(action)) running=true;
         if (ACTION_READY.equals(action)||ACTION_IDLE.equals(action)) running=false;
+        if ((ACTION_RUNNING.equals(action)||ACTION_READY.equals(action)||ACTION_IDLE.equals(action)) && control!=null)
+            control.setVisibility(View.VISIBLE);
         if (ACTION_HIDE.equals(action)) {
             if (control!=null) control.setVisibility(View.INVISIBLE);
             updateNotification(); return START_STICKY;

@@ -173,6 +173,7 @@ public class CaptureService extends Service {
                 pauseCycle(); return;
             }
             busy=false;
+            sendControl(FloatingControlService.ACTION_SHOW_CONTROL);
             postCycle(this::startCycle,intervalMs);
         }),120L);
     }
