@@ -145,11 +145,13 @@ public class CaptureService extends Service {
         int runStart=-1, lastActive=-1, bestTop=-1, bestBottom=-1;
         int bestHeight=0, runActiveRows=0;
         double bestDensity=0d, runDensity=0d;
+        int[] row=new int[w];
 
         for(int y=0;y<h;y++) {
+            bitmap.getPixels(row,0,w,0,y,w,1);
             int active=0;
             for(int x=0;x<w;x+=step) {
-                int color=bitmap.getPixel(x,y);
+                int color=row[x];
                 int red=Color.red(color), green=Color.green(color), blue=Color.blue(color);
                 int max=Math.max(red,Math.max(green,blue)), min=Math.min(red,Math.min(green,blue));
                 int luminance=(299*red+587*green+114*blue)/1000;
