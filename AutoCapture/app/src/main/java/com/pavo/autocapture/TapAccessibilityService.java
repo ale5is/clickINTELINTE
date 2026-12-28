@@ -26,6 +26,8 @@ public class TapAccessibilityService extends AccessibilityService {
     private GestureDescription.StrokeDescription holdStroke;
     private Consumer<Boolean> holdFailureCallback;
     private Consumer<Boolean> holdReleaseCallback;
+    private Runnable holdStartedCallback;
+    private boolean holdStartedNotified;
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { releaseHold(ignored -> { }); }
@@ -44,6 +46,11 @@ public class TapAccessibilityService extends AccessibilityService {
     /** Start a stationary touch. Each continuation is dispatched only after the
      * previous segment completes, so dispatchGesture cannot cancel an active segment. */
     public boolean beginHold(float x,float y,Consumer<Boolean> failureCallback) {
+        return beginHold(x,y,null,failureCallback);
+    }
+
+    /** Start a hold and notify once Android has completed the first full segment. */
+    public boolean beginHold(float x,float y,Runnable startedCallback,Consumer<Boolean> failureCallback) {
         if (holdActive || gestureInFlight) {
             DiagnosticLog.e(TapAccessibilityService.this,"No se inicia la pulsación sostenida: hay otro gesto activo");
             return false;
@@ -62,6 +69,8 @@ public class TapAccessibilityService extends AccessibilityService {
         holdStroke=new GestureDescription.StrokeDescription(holdPath,0,HOLD_SEGMENT_MS,true);
         holdFailureCallback=failureCallback;
         holdReleaseCallback=null;
+        holdStartedCallback=startedCallback;
+        holdStartedNotified=false;
         holdReleaseRequested=false;
         holdActive=true;
         if (!dispatchHoldSegment(holdStroke)) {
@@ -100,6 +109,12 @@ public class TapAccessibilityService extends AccessibilityService {
                             return;
                         }
                         DiagnosticLog.i(TapAccessibilityService.this,"Segmento de pulsación completado tras "+elapsed+" ms; el contacto continúa activo");
+                        if (!holdStartedNotified) {
+                            holdStartedNotified=true;
+                            Runnable started=holdStartedCallback;
+                            holdStartedCallback=null;
+                            if(started!=null) started.run();
+                        }
                         if (holdReleaseRequested) dispatchReleaseSegment(stroke);
                         else dispatchNextHoldSegment(stroke);
                     }
@@ -213,6 +228,8 @@ public class TapAccessibilityService extends AccessibilityService {
         holdPath=null;
         holdFailureCallback=null;
         holdReleaseCallback=null;
+        holdStartedCallback=null;
+        holdStartedNotified=false;
     }
 
     public void tap(float x,float y,Consumer<Boolean> callback) {
