@@ -13,16 +13,17 @@ import java.util.function.Consumer;
 public class TapAccessibilityService extends AccessibilityService {
     private static final String TAG="AutoCapture";
     private static final long HOLD_SEGMENT_MS=10000L;
-    private static final long HOLD_RENEW_MS=7000L;
     public static volatile TapAccessibilityService instance;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean gestureInFlight;
     private long lastGestureDispatchAt;
     private boolean holdActive;
+    private boolean holdDispatchPending;
+    private boolean holdReleaseRequested;
     private Path holdPath;
     private GestureDescription.StrokeDescription holdStroke;
-    private Runnable holdRenewal;
     private Consumer<Boolean> holdFailureCallback;
+    private Consumer<Boolean> holdReleaseCallback;
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { releaseHold(ignored -> { }); }
@@ -32,12 +33,14 @@ public class TapAccessibilityService extends AccessibilityService {
         if(instance==this) instance=null;
         handler.removeCallbacksAndMessages(null);
         holdActive=false;
+        holdDispatchPending=false;
         holdStroke=null;
         holdPath=null;
         super.onDestroy();
     }
 
-    /** Keep one stationary pointer down by continuing the same Android stroke. */
+    /** Start a stationary touch. Each continuation is dispatched only after the
+     * previous segment completes, so dispatchGesture cannot cancel an active segment. */
     public boolean beginHold(float x,float y,Consumer<Boolean> failureCallback) {
         if (holdActive || gestureInFlight) {
             Log.e(TAG,"No se inicia la pulsación sostenida: hay otro gesto activo");
@@ -47,24 +50,33 @@ public class TapAccessibilityService extends AccessibilityService {
         holdPath.moveTo(x,y);
         holdStroke=new GestureDescription.StrokeDescription(holdPath,0,HOLD_SEGMENT_MS,true);
         holdFailureCallback=failureCallback;
+        holdReleaseCallback=null;
+        holdReleaseRequested=false;
         holdActive=true;
         if (!dispatchHoldSegment(holdStroke)) {
             clearHold();
             return false;
         }
-        scheduleHoldRenewal();
         Log.i(TAG,"Pulsación sostenida iniciada en x="+x+" y="+y);
         return true;
     }
 
     private boolean dispatchHoldSegment(GestureDescription.StrokeDescription stroke) {
+        holdDispatchPending=true;
         boolean accepted;
         try {
             accepted=dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
                 new GestureResultCallback() {
-                    @Override public void onCompleted(GestureDescription completed) { }
+                    @Override public void onCompleted(GestureDescription completed) {
+                        if (!holdActive || holdStroke!=stroke) return;
+                        holdDispatchPending=false;
+                        Log.i(TAG,"Segmento de pulsación completado; el contacto continúa activo");
+                        if (holdReleaseRequested) dispatchReleaseSegment(stroke);
+                        else dispatchNextHoldSegment(stroke);
+                    }
                     @Override public void onCancelled(GestureDescription cancelled) {
                         if (holdActive && holdStroke==stroke) {
+                            holdDispatchPending=false;
                             Log.e(TAG,"Android canceló un segmento de la pulsación sostenida");
                             failHold();
                         }
@@ -74,26 +86,24 @@ public class TapAccessibilityService extends AccessibilityService {
             Log.e(TAG,"No se pudo mantener presionada la pantalla",e);
             accepted=false;
         }
-        if (!accepted) Log.e(TAG,"Android rechazó un segmento de la pulsación sostenida");
+        if (!accepted) {
+            holdDispatchPending=false;
+            Log.e(TAG,"Android rechazó un segmento de la pulsación sostenida");
+        }
         return accepted;
     }
 
-    private void scheduleHoldRenewal() {
-        if (holdRenewal!=null) handler.removeCallbacks(holdRenewal);
-        holdRenewal=()->{
-            if (!holdActive || holdStroke==null) return;
-            GestureDescription.StrokeDescription previous=holdStroke;
-            GestureDescription.StrokeDescription next;
-            try { next=previous.continueStroke(new Path(holdPath),0,HOLD_SEGMENT_MS,true); }
-            catch(Exception e) {
-                Log.e(TAG,"No se pudo continuar la pulsación sostenida",e);
-                failHold(); return;
-            }
-            if (!dispatchHoldSegment(next)) { failHold(); return; }
+    private void dispatchNextHoldSegment(GestureDescription.StrokeDescription previous) {
+        if (!holdActive || holdReleaseRequested || holdStroke!=previous) return;
+        try {
+            GestureDescription.StrokeDescription next=
+                previous.continueStroke(new Path(holdPath),0,HOLD_SEGMENT_MS,true);
             holdStroke=next;
-            scheduleHoldRenewal();
-        };
-        handler.postDelayed(holdRenewal,HOLD_RENEW_MS);
+            if (!dispatchHoldSegment(next)) failHold();
+        } catch(Exception e) {
+            Log.e(TAG,"No se pudo continuar la pulsación sostenida",e);
+            failHold();
+        }
     }
 
     public void releaseHold(Consumer<Boolean> callback) {
@@ -101,59 +111,72 @@ public class TapAccessibilityService extends AccessibilityService {
             if(callback!=null) callback.accept(true);
             return;
         }
-        if (holdRenewal!=null) handler.removeCallbacks(holdRenewal);
-        holdRenewal=null;
-        GestureDescription.StrokeDescription ending;
-        try { ending=holdStroke.continueStroke(new Path(holdPath),0,1L,false); }
-        catch(Exception e) {
-            Log.e(TAG,"No se pudo preparar la liberación de la pantalla",e);
-            clearHold();
-            if(callback!=null) callback.accept(false);
+        if (holdReleaseRequested) {
+            Log.w(TAG,"La liberación ya está solicitada; no se duplica");
             return;
         }
-        AtomicBoolean once=new AtomicBoolean(false);
+        holdReleaseRequested=true;
+        holdReleaseCallback=callback;
+        Log.i(TAG,"Liberación solicitada; se espera a que termine el segmento activo");
+        if (!holdDispatchPending) dispatchReleaseSegment(holdStroke);
+    }
+
+    private void dispatchReleaseSegment(GestureDescription.StrokeDescription previous) {
+        if (!holdActive || holdStroke!=previous) return;
+        GestureDescription.StrokeDescription ending;
+        try { ending=previous.continueStroke(new Path(holdPath),0,1L,false); }
+        catch(Exception e) {
+            Log.e(TAG,"No se pudo preparar la liberación de la pantalla",e);
+            failHold();
+            return;
+        }
+        holdStroke=ending;
+        holdDispatchPending=true;
         boolean accepted;
         try {
             accepted=dispatchGesture(new GestureDescription.Builder().addStroke(ending).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(GestureDescription gesture) {
-                        if(once.compareAndSet(false,true)) {
-                            clearHold();
-                            Log.i(TAG,"Pantalla liberada correctamente");
-                            if(callback!=null) callback.accept(true);
-                        }
+                        if (!holdActive || holdStroke!=ending) return;
+                        holdDispatchPending=false;
+                        Consumer<Boolean> callback=holdReleaseCallback;
+                        clearHold();
+                        Log.i(TAG,"Pantalla liberada correctamente");
+                        if(callback!=null) callback.accept(true);
                     }
                     @Override public void onCancelled(GestureDescription gesture) {
-                        if(once.compareAndSet(false,true)) {
-                            clearHold();
-                            Log.e(TAG,"Android canceló la liberación de la pantalla");
-                            if(callback!=null) callback.accept(false);
-                        }
+                        if (!holdActive || holdStroke!=ending) return;
+                        holdDispatchPending=false;
+                        Log.e(TAG,"Android canceló la liberación de la pantalla");
+                        failHold();
                     }
                 },null);
         } catch(Exception e) {
             Log.e(TAG,"Falló la liberación de la pantalla",e);
             accepted=false;
         }
-        if (!accepted && once.compareAndSet(false,true)) {
-            clearHold();
-            if(callback!=null) callback.accept(false);
+        if (!accepted) {
+            holdDispatchPending=false;
+            failHold();
         }
     }
 
     private void failHold() {
-        Consumer<Boolean> callback=holdFailureCallback;
+        Consumer<Boolean> failure=holdFailureCallback;
+        Consumer<Boolean> release=holdReleaseCallback;
         clearHold();
-        if(callback!=null) callback.accept(false);
+        if(failure!=null) failure.accept(false);
+        if(release!=null) release.accept(false);
     }
 
     private void clearHold() {
-        if (holdRenewal!=null) handler.removeCallbacks(holdRenewal);
-        holdRenewal=null;
         holdActive=false;
+        holdDispatchPending=false;
+        holdReleaseRequested=false;
         holdStroke=null;
         holdPath=null;
         holdFailureCallback=null;
+        holdReleaseCallback=null;
     }
 
     public void tap(float x,float y,Consumer<Boolean> callback) {
