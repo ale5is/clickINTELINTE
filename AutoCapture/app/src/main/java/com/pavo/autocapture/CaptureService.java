@@ -43,7 +43,7 @@ public class CaptureService extends Service {
         if (ACTION_SHUTDOWN.equals(action)) { stopSelf(); return START_NOT_STICKY; }
         if (ACTION_STOP.equals(action)) { pauseCycle(); return START_STICKY; }
         if (ACTION_RESUME.equals(action)) {
-            if (!prepared) { Log.e(TAG,"No hay sesión de captura autorizada; abrí AutoCapture para preparar el permiso"); sendControl(FloatingControlService.ACTION_READY); return START_STICKY; }
+            if (!prepared) { DiagnosticLog.e(CaptureService.this,"No hay sesión de captura autorizada; abrí AutoCapture para preparar el permiso"); sendControl(FloatingControlService.ACTION_READY); return START_STICKY; }
             if (!running) { running=true; sendControl(FloatingControlService.ACTION_RUNNING); updateNotification(); postCycle(this::startCycle,100L); }
             return START_STICKY;
         }
@@ -63,7 +63,7 @@ public class CaptureService extends Service {
         ((WindowManager)getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(metrics);
         width=metrics.widthPixels; height=metrics.heightPixels; density=metrics.densityDpi;
         Intent data=intent==null?null:intent.getParcelableExtra(EXTRA_DATA);
-        if (data==null) { Log.e(TAG,"Falta el permiso/dato de MediaProjection"); stopSelf(); return; }
+        if (data==null) { DiagnosticLog.e(CaptureService.this,"Falta el permiso/dato de MediaProjection"); stopSelf(); return; }
         try {
             MediaProjectionManager manager=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
             projection=manager.getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE,Activity.RESULT_CANCELED),data);
@@ -76,7 +76,7 @@ public class CaptureService extends Service {
             prepared=true;
             sendControl(FloatingControlService.ACTION_READY);
             updateNotification();
-        } catch(Exception e) { Log.e(TAG,"No se pudo preparar la captura de pantalla",e); stopSelf(); }
+        } catch(Exception e) { DiagnosticLog.e(CaptureService.this,"No se pudo preparar la captura de pantalla",e); stopSelf(); }
     }
 
     private void postCycle(Runnable task,long delayMs) {
@@ -102,15 +102,16 @@ public class CaptureService extends Service {
         TapAccessibilityService tap=TapAccessibilityService.instance;
         if (tap==null || !tap.beginHold(x,y,success -> {
             if (!success && running) {
-                Log.e(TAG,"Android canceló la pulsación sostenida durante la captura");
+                DiagnosticLog.e(CaptureService.this,"Android canceló la pulsación sostenida durante la captura");
                 pauseCycle();
             }
         })) {
-            Log.e(TAG,"No se pudo iniciar la pulsación sostenida; se pausa sin capturar");
+            DiagnosticLog.e(CaptureService.this,"No se pudo iniciar la pulsación sostenida; se pausa sin capturar");
             pauseCycle();
             return;
         }
-        Log.i(TAG,"Pantalla mantenida presionada; comienza captura, recorte y guardado");
+        showPressMarker(x,y,"PRESIONANDO",Color.rgb(255,152,0));
+        DiagnosticLog.i(CaptureService.this,"Indicador PRESIONANDO visible; comienza captura, recorte y guardado");
         postCycle(() -> captureAttempt(0),80L);
     }
 
@@ -130,8 +131,8 @@ public class CaptureService extends Service {
             Rect bounds=detectImageBounds(frame);
             if(bounds==null) throw new IllegalStateException("No se pudo identificar con seguridad la imagen central; no se guardará ni se pulsará");
             crop=Bitmap.createBitmap(frame,bounds.left,bounds.top,bounds.width(),bounds.height());
-            Log.i(TAG,"Imagen detectada automáticamente: x="+bounds.left+" y="+bounds.top+" ancho="+bounds.width()+" alto="+bounds.height()+" de "+width+"x"+height);
-        } catch(Exception e) { Log.e(TAG,"Falló la captura o el recorte (intento "+(attempt+1)+")",e); }
+            DiagnosticLog.i(CaptureService.this,"Imagen detectada automáticamente: x="+bounds.left+" y="+bounds.top+" ancho="+bounds.width()+" alto="+bounds.height()+" de "+width+"x"+height);
+        } catch(Exception e) { DiagnosticLog.e(CaptureService.this,"Falló la captura o el recorte (intento "+(attempt+1)+")",e); }
         finally {
             if (image!=null) image.close();
             if (padded!=null&&!padded.isRecycled()) padded.recycle();
@@ -140,7 +141,7 @@ public class CaptureService extends Service {
         if (crop==null) { retryCapture(attempt,"No se obtuvo la zona de imagen"); return; }
         boolean saved=false;
         try { saved=save(crop); }
-        catch(Exception e) { Log.e(TAG,"No se pudo guardar la captura",e); }
+        catch(Exception e) { DiagnosticLog.e(CaptureService.this,"No se pudo guardar la captura",e); }
         finally { if (!crop.isRecycled()) crop.recycle(); }
         if (!saved) { retryCapture(attempt,"El guardado de la zona no se confirmó"); return; }
         successfulCaptures++;
@@ -199,7 +200,7 @@ public class CaptureService extends Service {
             }
         }
         if(bestTop<0 || bestHeight<minHeight) {
-            Log.w(TAG,"Detector automático sin región fiable: mejor banda="+bestHeight+" px; mínimo="+minHeight+" px");
+            DiagnosticLog.w(CaptureService.this,"Detector automático sin región fiable: mejor banda="+bestHeight+" px; mínimo="+minHeight+" px");
             return null;
         }
         int padding=1;
@@ -207,11 +208,11 @@ public class CaptureService extends Service {
     }
 
     private void retryCapture(int attempt,String reason) {
-        Log.w(TAG,reason);
+        DiagnosticLog.w(CaptureService.this,reason);
         if (!running) { busy=false; return; }
         if (attempt+1<MAX_CAPTURE_ATTEMPTS) postCycle(() -> captureAttempt(attempt+1),300L);
         else {
-            Log.e(TAG,"Se agotaron los intentos; se pausa el ciclo sin pulsar");
+            DiagnosticLog.e(CaptureService.this,"Se agotaron los intentos; se pausa el ciclo sin pulsar");
             pauseCycle();
         }
     }
@@ -220,17 +221,19 @@ public class CaptureService extends Service {
         if (!running) { busy=false; return; }
         TapAccessibilityService tap=TapAccessibilityService.instance;
         if (tap==null) {
-            Log.e(TAG,"Accesibilidad se desconectó antes de soltar la pantalla; se pausa");
+            DiagnosticLog.e(CaptureService.this,"Accesibilidad se desconectó antes de soltar la pantalla; se pausa");
             pauseCycle();
             return;
         }
-        Log.i(TAG,"Guardado confirmado; soltando la pantalla antes de la pulsación normal");
+        DiagnosticLog.i(CaptureService.this,"Guardado confirmado; soltando la pantalla antes de la pulsación normal");
         tap.releaseHold(released -> {
             if (!released) {
-                Log.e(TAG,"Android no confirmó la liberación de la pantalla; se pausa sin enviar otro toque");
+                DiagnosticLog.e(CaptureService.this,"Android no confirmó la liberación de la pantalla; se pausa sin enviar otro toque");
                 pauseCycle();
                 return;
             }
+            removeTapMarker();
+            DiagnosticLog.i(CaptureService.this,"Pulsación sostenida liberada; se cambia al indicador del toque normal");
             if (running) dispatchTapAfterHold();
         });
     }
@@ -240,7 +243,7 @@ public class CaptureService extends Service {
         // One successful capture authorizes exactly one normal tap, only after
         // Android confirms that the sustained press has been released.
         if (tapDispatchPending) {
-            Log.w(TAG,"Pulsación duplicada bloqueada: ya hay una pulsación pendiente para este ciclo");
+            DiagnosticLog.w(CaptureService.this,"Pulsación duplicada bloqueada: ya hay una pulsación pendiente para este ciclo");
             return;
         }
         tapDispatchPending=true;
@@ -248,32 +251,32 @@ public class CaptureService extends Service {
         float ny=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_y",0.5f);
         float x=Math.min(width-1f,Math.max(0f,Math.min(1f,nx))*width);
         float y=Math.min(height-1f,Math.max(0f,Math.min(1f,ny))*height);
-        showTapMarker(x,y);
+        showPressMarker(x,y,"TOQUE",Color.RED);
         TapAccessibilityService tap=TapAccessibilityService.instance;
         if (tap==null) {
             tapDispatchPending=false;
-            Log.e(TAG,"Accesibilidad no está conectada; se pausa sin fingir una pulsación");
+            DiagnosticLog.e(CaptureService.this,"Accesibilidad no está conectada; se pausa sin fingir una pulsación");
             removeTapMarker(); pauseCycle(); return;
         }
         final int dispatchGeneration=cycleGeneration;
         postCycle(() -> {
             if (!running || dispatchGeneration!=cycleGeneration || !tapDispatchPending) return;
-            Log.i(TAG,"Enviando única pulsación del ciclo; captura guardada="+successfulCaptures);
+            DiagnosticLog.i(CaptureService.this,"Enviando única pulsación del ciclo; captura guardada="+successfulCaptures);
             tap.tap(x,y,success -> {
                 // Ignore stale callbacks after STOP/RESUME; they must never
                 // unlock or alter a newer cycle's tap latch.
                 if (dispatchGeneration!=cycleGeneration) {
-                    Log.i(TAG,"Resultado de pulsación antigua ignorado; el ciclo ya cambió");
+                    DiagnosticLog.i(CaptureService.this,"Resultado de pulsación antigua ignorado; el ciclo ya cambió");
                     return;
                 }
                 tapDispatchPending=false;
                 removeTapMarker();
                 if (!running) { busy=false; return; }
                 if (!success) {
-                    Log.e(TAG,"Android no confirmó la pulsación; se pausa el ciclo");
+                    DiagnosticLog.e(CaptureService.this,"Android no confirmó la pulsación; se pausa el ciclo");
                     pauseCycle(); return;
                 }
-                Log.i(TAG,"Pulsación única confirmada por Android");
+                DiagnosticLog.i(CaptureService.this,"Pulsación única confirmada por Android");
                 busy=false;
                 sendControl(FloatingControlService.ACTION_SHOW_CONTROL);
                 postCycle(this::startCycle,intervalMs);
@@ -283,39 +286,50 @@ public class CaptureService extends Service {
 
     private void pauseCycle() {
         TapAccessibilityService accessibility=TapAccessibilityService.instance;
-        if (accessibility!=null) accessibility.releaseHold(ignored -> { });
+        if (accessibility!=null) accessibility.releaseHold(ignored -> removeTapMarker());
+        else removeTapMarker();
         running=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken);
-        removeTapMarker();
         sendControl(FloatingControlService.ACTION_READY);
         updateNotification();
     }
 
-    private void showTapMarker(float x,float y) {
+    /**
+     * Visual feedback for every real press. FLAG_SECURE keeps this overlay out
+     * of MediaProjection screenshots while it remains visible to the user.
+     */
+    private void showPressMarker(float x,float y,String label,int accentColor) {
         removeTapMarker();
         try {
             windowManager=(WindowManager)getSystemService(WINDOW_SERVICE);
             View marker=new View(this) {
                 private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
                 @Override protected void onDraw(Canvas canvas) {
-                    super.onDraw(canvas); float cx=getWidth()/2f, cy=getHeight()/2f;
+                    super.onDraw(canvas);
+                    float cx=getWidth()/2f, cy=67f;
+                    paint.setStyle(Paint.Style.FILL); paint.setColor(0xDD202124);
+                    canvas.drawRoundRect(7f,2f,getWidth()-7f,29f,13f,13f,paint);
+                    paint.setColor(Color.WHITE); paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(15f);
+                    paint.setFakeBoldText(true); canvas.drawText(label,cx,21f,paint); paint.setFakeBoldText(false);
                     paint.setStyle(Paint.Style.STROKE); paint.setColor(Color.WHITE); paint.setStrokeWidth(5f);
-                    canvas.drawCircle(cx,cy,19f,paint); paint.setColor(Color.RED); paint.setStrokeWidth(3f);
-                    canvas.drawCircle(cx,cy,13f,paint); canvas.drawLine(cx-25f,cy,cx+25f,cy,paint);
-                    canvas.drawLine(cx,cy-25f,cx,cy+25f,paint);
+                    canvas.drawCircle(cx,cy,22f,paint);
+                    paint.setColor(accentColor); paint.setStrokeWidth(4f); canvas.drawCircle(cx,cy,15f,paint);
+                    canvas.drawLine(cx-29f,cy,cx+29f,cy,paint); canvas.drawLine(cx,cy-29f,cx,cy+29f,paint);
                 }
             };
-            WindowManager.LayoutParams p=new WindowManager.LayoutParams(56,56,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams p=new WindowManager.LayoutParams(112,104,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
-            p.gravity=Gravity.TOP|Gravity.LEFT; p.x=Math.round(x-28f); p.y=Math.round(y-28f);
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_SECURE,
+                PixelFormat.TRANSLUCENT);
+            p.gravity=Gravity.TOP|Gravity.LEFT; p.x=Math.round(x-56f); p.y=Math.round(y-52f);
             windowManager.addView(marker,p); tapMarker=marker;
-        } catch(Exception e) { Log.e(TAG,"No se pudo mostrar la marca del punto de pulsación",e); }
+            DiagnosticLog.i(CaptureService.this,"Indicador visual mostrado: "+label+" en x="+Math.round(x)+" y="+Math.round(y));
+        } catch(Exception e) { DiagnosticLog.e(CaptureService.this,"No se pudo mostrar el indicador de pulsación",e); }
     }
 
     private void removeTapMarker() {
         if (tapMarker==null||windowManager==null) return;
-        try { windowManager.removeView(tapMarker); } catch(Exception e) { Log.w(TAG,"No se pudo quitar la marca",e); }
+        try { windowManager.removeView(tapMarker); } catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo quitar la marca",e); }
         tapMarker=null;
     }
 
@@ -352,7 +366,7 @@ public class CaptureService extends Service {
     private void sendControl(String action) {
         if (!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("floating_control_enabled",false)) return;
         try { startService(new Intent(this,FloatingControlService.class).setAction(action)); }
-        catch(Exception e) { Log.w(TAG,"No se pudo actualizar el control flotante",e); }
+        catch(Exception e) { DiagnosticLog.w(CaptureService.this,"No se pudo actualizar el control flotante",e); }
     }
 
     @Override public void onDestroy() {

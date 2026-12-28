@@ -3,6 +3,8 @@ package com.pavo.autocapture;
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -17,7 +19,7 @@ public class MainActivity extends Activity {
     public static final String ACTION_POINT_SAVED="com.pavo.autocapture.POINT_SAVED";
     private static final int REQUEST_CAPTURE=4102;
     private EditText interval;
-    private TextView permissionStatus,pointStatus;
+    private TextView permissionStatus,pointStatus,logPreview;
 
     @Override protected void onCreate(Bundle state) { super.onCreate(state); buildUi(); }
 
@@ -41,11 +43,19 @@ public class MainActivity extends Activity {
         chooseTap.setOnClickListener(v->configureTapPoint()); root.addView(chooseTap);
         Button prepare=new Button(this); prepare.setText("PREPARAR CAPTURA");
         prepare.setOnClickListener(v->startWithPermissions()); root.addView(prepare);
-        setContentView(root); updateStatus();
+        TextView logTitle=new TextView(this); logTitle.setText("REGISTRO DE DIAGNÓSTICO");
+        logTitle.setTextSize(18); logTitle.setPadding(0,22,0,6); root.addView(logTitle);
+        Button copyLog=new Button(this); copyLog.setText("COPIAR LOG COMPLETO");
+        copyLog.setOnClickListener(v->copyDiagnosticLog()); root.addView(copyLog);
+        logPreview=new TextView(this); logPreview.setTextSize(11); logPreview.setTextIsSelectable(true);
+        logPreview.setPadding(10,10,10,10); logPreview.setBackgroundColor(0xFFEFEFEF);
+        root.addView(logPreview);
+        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.addView(root);
+        setContentView(scroll); updateStatus(); refreshDiagnosticLog();
     }
 
     @Override protected void onResume() {
-        super.onResume(); updateStatus();
+        super.onResume(); updateStatus(); refreshDiagnosticLog();
         if (Settings.canDrawOverlays(this)) {
             try { startForegroundService(new Intent(this,FloatingControlService.class).setAction(FloatingControlService.ACTION_SHOW)); }
             catch(Exception e) { Toast.makeText(this,"No se pudo iniciar el control flotante: "+e.getMessage(),Toast.LENGTH_LONG).show(); }
@@ -67,6 +77,21 @@ public class MainActivity extends Activity {
             float y=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_y",0.5f);
             pointStatus.setText(String.format(java.util.Locale.US,"Punto de pulsación: %.1f%% horizontal · %.1f%% vertical",x*100f,y*100f));
         }
+    }
+
+    private void refreshDiagnosticLog() {
+        if(logPreview==null) return;
+        String tail=DiagnosticLog.getTail(this,14);
+        logPreview.setText(tail.isEmpty()?"Todavía no hay eventos registrados.":tail);
+    }
+
+    private void copyDiagnosticLog() {
+        String contents=DiagnosticLog.getLog(this);
+        if(contents.trim().isEmpty()) contents="AutoCapture: todavía no hay eventos registrados.";
+        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("AutoCapture diagnostic log",contents));
+        Toast.makeText(this,"Log completo copiado al portapapeles ("+contents.length()+" caracteres).",Toast.LENGTH_LONG).show();
+        refreshDiagnosticLog();
     }
 
     private void openOverlaySettings() {
