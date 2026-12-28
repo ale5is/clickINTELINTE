@@ -22,6 +22,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_CAPTURE=4102;
     private EditText interval;
     private TextView permissionStatus,pointStatus,logPreview;
+    private Button touchIndicatorsButton;
 
     @Override protected void onCreate(Bundle state) { super.onCreate(state); buildUi(); }
 
@@ -40,6 +41,10 @@ public class MainActivity extends Activity {
         interval=new EditText(this); interval.setHint("Segundos entre ciclos");
         interval.setText(String.valueOf(getSharedPreferences("settings",MODE_PRIVATE).getLong("interval",5)));
         interval.setInputType(2); root.addView(interval);
+        touchIndicatorsButton=new Button(this);
+        touchIndicatorsButton.setOnClickListener(v -> toggleTouchIndicators());
+        root.addView(touchIndicatorsButton);
+        updateTouchIndicatorsButton();
         // Persist every valid edit, not only when the user prepares a new
         // MediaProjection session. This also updates an already-running service.
         interval.addTextChangedListener(new TextWatcher() {
@@ -83,6 +88,19 @@ public class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus); if(hasFocus) updateStatus();
+    }
+
+    private void toggleTouchIndicators() {
+        boolean currentlyVisible=getSharedPreferences("settings",MODE_PRIVATE).getBoolean("touch_indicators_visible",true);
+        CaptureService.setTouchIndicatorsVisible(this,!currentlyVisible);
+        updateTouchIndicatorsButton();
+        Toast.makeText(this,!currentlyVisible?"Indicadores de toque visibles":"Indicadores de toque ocultos; las pulsaciones siguen activas",Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateTouchIndicatorsButton() {
+        if(touchIndicatorsButton==null) return;
+        boolean visible=getSharedPreferences("settings",MODE_PRIVATE).getBoolean("touch_indicators_visible",true);
+        touchIndicatorsButton.setText(visible?"OCULTAR TOQUES VISIBLES":"MOSTRAR TOQUES VISIBLES");
     }
 
     private void updateStatus() {

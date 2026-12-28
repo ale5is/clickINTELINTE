@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class CaptureService extends Service {
+    public static volatile CaptureService instance;
     public static final String ACTION_START="com.pavo.autocapture.START";
     public static final String ACTION_PREPARE="com.pavo.autocapture.PREPARE";
     public static final String ACTION_RESUME="com.pavo.autocapture.RESUME";
@@ -45,6 +46,14 @@ public class CaptureService extends Service {
     private boolean prepared, running, busy, tapDispatchPending;
     private int width,height,density,successfulCaptures;
     private long intervalMs=5000L;
+
+    @Override public void onCreate() { super.onCreate(); instance=this; }
+
+    public static void setTouchIndicatorsVisible(Context context,boolean visible) {
+        context.getSharedPreferences("settings",MODE_PRIVATE).edit().putBoolean("touch_indicators_visible",visible).apply();
+        CaptureService service=instance;
+        if(service!=null && !visible) service.removeTapMarker();
+    }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -358,6 +367,7 @@ public class CaptureService extends Service {
      */
     private void showPressMarker(float x,float y,String label,int accentColor) {
         removeTapMarker();
+        if (!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("touch_indicators_visible",true)) return;
         try {
             windowManager=(WindowManager)getSystemService(WINDOW_SERVICE);
             View marker=new View(this) {
@@ -397,7 +407,8 @@ public class CaptureService extends Service {
     }
 
     private void restoreTapMarkerAfterCapture() {
-        if (tapMarker==null || tapMarkerAttached || windowManager==null || !running) return;
+        if (tapMarker==null || tapMarkerAttached || windowManager==null || !running ||
+            !getSharedPreferences("settings",MODE_PRIVATE).getBoolean("touch_indicators_visible",true)) return;
         try {
             windowManager.addView(tapMarker,tapMarkerParams);
             tapMarkerAttached=true;
@@ -450,6 +461,7 @@ public class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
+        if(instance==this) instance=null;
         TapAccessibilityService accessibility=TapAccessibilityService.instance;
         if (accessibility!=null) accessibility.releaseHold(ignored -> { });
         running=false; prepared=false; busy=false; tapDispatchPending=false; cycleGeneration++;
