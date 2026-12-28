@@ -39,8 +39,6 @@ public class MainActivity extends Activity {
         pointStatus=new TextView(this); pointStatus.setTextSize(15); pointStatus.setPadding(0,12,0,4); root.addView(pointStatus);
         Button chooseTap=new Button(this); chooseTap.setText("CONFIGURAR PUNTO DE PULSACIÓN");
         chooseTap.setOnClickListener(v->configureTapPoint()); root.addView(chooseTap);
-        Button chooseRegion=new Button(this); chooseRegion.setText("CONFIGURAR ZONA DE RECORTE");
-        chooseRegion.setOnClickListener(v->configureCropRegion()); root.addView(chooseRegion);
         Button prepare=new Button(this); prepare.setText("PREPARAR CAPTURA");
         prepare.setOnClickListener(v->startWithPermissions()); root.addView(prepare);
         setContentView(root); updateStatus();
@@ -98,15 +96,6 @@ public class MainActivity extends Activity {
         }
         startService(new Intent(this,TapPointSelectionService.class));
         Toast.makeText(this,"Tocá en pantalla la zona que querés pulsar.",Toast.LENGTH_LONG).show();
-    }
-
-    private void configureCropRegion() {
-        if(!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this,"Primero permití mostrar sobre otras aplicaciones.",Toast.LENGTH_LONG).show();
-            openOverlaySettings(); return;
-        }
-        startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_CONFIGURE));
-        Toast.makeText(this,"Arrastrá el marco y sus esquinas; al soltar se guarda la zona.",Toast.LENGTH_LONG).show();
     }
 
     private boolean isTapServiceEnabled() {
