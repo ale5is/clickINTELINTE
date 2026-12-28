@@ -74,7 +74,6 @@ public class CaptureService extends Service {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,handler);
             if (display==null) throw new IllegalStateException("No se pudo crear VirtualDisplay");
             prepared=true;
-            startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_SHOW));
             sendControl(FloatingControlService.ACTION_READY);
             updateNotification();
         } catch(Exception e) { Log.e(TAG,"No se pudo preparar la captura de pantalla",e); stopSelf(); }
@@ -91,7 +90,6 @@ public class CaptureService extends Service {
         if (!prepared || !running || busy) return;
         busy=true;
         sendControl(FloatingControlService.ACTION_HIDE);
-        startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_HIDE));
         postCycle(() -> captureAttempt(0),350L);
     }
 
@@ -108,13 +106,10 @@ public class CaptureService extends Service {
             padded=Bitmap.createBitmap(paddedWidth,height,Bitmap.Config.ARGB_8888);
             padded.copyPixelsFromBuffer(plane.getBuffer());
             frame=Bitmap.createBitmap(padded,0,0,width,height);
-            float[] region=readRegion();
-            int left=Math.max(0,Math.min(width-1,Math.round(region[0]*width)));
-            int top=Math.max(0,Math.min(height-1,Math.round(region[1]*height)));
-            int right=Math.max(left+1,Math.min(width,Math.round(region[2]*width)));
-            int bottom=Math.max(top+1,Math.min(height,Math.round(region[3]*height)));
-            crop=Bitmap.createBitmap(frame,left,top,right-left,bottom-top);
-            Log.i(TAG,"Zona recortada: x="+left+" y="+top+" ancho="+(right-left)+" alto="+(bottom-top)+" de "+width+"x"+height);
+            Rect bounds=detectImageBounds(frame);
+            if(bounds==null) throw new IllegalStateException("No se pudo identificar con seguridad la imagen central; no se guardará ni se pulsará");
+            crop=Bitmap.createBitmap(frame,bounds.left,bounds.top,bounds.width(),bounds.height());
+            Log.i(TAG,"Imagen detectada automáticamente: x="+bounds.left+" y="+bounds.top+" ancho="+bounds.width()+" alto="+bounds.height()+" de "+width+"x"+height);
         } catch(Exception e) { Log.e(TAG,"Falló la captura o el recorte (intento "+(attempt+1)+")",e); }
         finally {
             if (image!=null) image.close();
@@ -129,17 +124,63 @@ public class CaptureService extends Service {
         if (!saved) { retryCapture(attempt,"El guardado de la zona no se confirmó"); return; }
         successfulCaptures++;
         updateNotification();
-        startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_SHOW));
         finishCycle();
     }
 
-    private float[] readRegion() {
-        android.content.SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
-        float l=p.getFloat("region_left",0f), t=p.getFloat("region_top",0f);
-        float r=p.getFloat("region_right",1f), b=p.getFloat("region_bottom",1f);
-        l=Math.max(0f,Math.min(1f,l)); t=Math.max(0f,Math.min(1f,t));
-        r=Math.max(l+0.01f,Math.min(1f,r)); b=Math.max(t+0.01f,Math.min(1f,b));
-        return new float[]{l,t,r,b};
+    /**
+     * Detects the largest substantial non-black horizontal band in a screen
+     * capture. The media in story/status viewers is separated from app chrome
+     * by black letterbox areas; its vertical bounds therefore vary per frame.
+     * A short gap allowance preserves dark details inside a photo. If no
+     * convincing media-sized band exists, return null and do not save or tap.
+     */
+    private Rect detectImageBounds(Bitmap bitmap) {
+        final int w=bitmap.getWidth(), h=bitmap.getHeight();
+        if(w<2||h<2) return null;
+        final int step=Math.max(1,w/480);
+        final int samples=(w+step-1)/step;
+        final int minActive=Math.max(3,(int)Math.ceil(samples*0.008d));
+        final int bridgeGap=Math.max(2,h/400);
+        final int minHeight=Math.max(48,h/20);
+        int runStart=-1, lastActive=-1, bestTop=-1, bestBottom=-1;
+        int bestHeight=0, runActiveRows=0;
+        double bestDensity=0d, runDensity=0d;
+
+        for(int y=0;y<h;y++) {
+            int active=0;
+            for(int x=0;x<w;x+=step) {
+                int color=bitmap.getPixel(x,y);
+                int red=Color.red(color), green=Color.green(color), blue=Color.blue(color);
+                int max=Math.max(red,Math.max(green,blue)), min=Math.min(red,Math.min(green,blue));
+                int luminance=(299*red+587*green+114*blue)/1000;
+                if(luminance>=24 || (max>=28 && max-min>=18)) active++;
+            }
+            if(active>=minActive) {
+                if(runStart<0) runStart=y;
+                else if(y-lastActive>bridgeGap+1) {
+                    int candidateHeight=lastActive-runStart+1;
+                    double density=runActiveRows==0?0d:runDensity/runActiveRows;
+                    if(candidateHeight>bestHeight || (candidateHeight==bestHeight && density>bestDensity)) {
+                        bestTop=runStart; bestBottom=lastActive+1; bestHeight=candidateHeight; bestDensity=density;
+                    }
+                    runStart=y; runActiveRows=0; runDensity=0d;
+                }
+                lastActive=y; runActiveRows++; runDensity+=(double)active/samples;
+            }
+        }
+        if(runStart>=0) {
+            int candidateHeight=lastActive-runStart+1;
+            double density=runActiveRows==0?0d:runDensity/runActiveRows;
+            if(candidateHeight>bestHeight || (candidateHeight==bestHeight && density>bestDensity)) {
+                bestTop=runStart; bestBottom=lastActive+1; bestHeight=candidateHeight; bestDensity=density;
+            }
+        }
+        if(bestTop<0 || bestHeight<minHeight) {
+            Log.w(TAG,"Detector automático sin región fiable: mejor banda="+bestHeight+" px; mínimo="+minHeight+" px");
+            return null;
+        }
+        int padding=Math.max(2,h/500);
+        return new Rect(0,Math.max(0,bestTop-padding),w,Math.min(h,bestBottom+padding));
     }
 
     private void retryCapture(int attempt,String reason) {
@@ -148,7 +189,6 @@ public class CaptureService extends Service {
         if (attempt+1<MAX_CAPTURE_ATTEMPTS) postCycle(() -> captureAttempt(attempt+1),300L);
         else {
             Log.e(TAG,"Se agotaron los intentos; se pausa el ciclo sin pulsar");
-            startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_SHOW));
             pauseCycle();
         }
     }
@@ -181,7 +221,6 @@ public class CaptureService extends Service {
     private void pauseCycle() {
         running=false; busy=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken);
-        if (prepared) startService(new Intent(this,CaptureRegionOverlayService.class).setAction(CaptureRegionOverlayService.ACTION_SHOW));
         sendControl(FloatingControlService.ACTION_READY);
         updateNotification();
     }
@@ -253,7 +292,6 @@ public class CaptureService extends Service {
     @Override public void onDestroy() {
         running=false; prepared=false; busy=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken); removeTapMarker();
-        stopService(new Intent(this,CaptureRegionOverlayService.class));
         sendControl(FloatingControlService.ACTION_IDLE);
         if (display!=null) display.release();
         if (reader!=null) reader.close();
