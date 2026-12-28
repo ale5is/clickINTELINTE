@@ -42,19 +42,23 @@ jobs:
         with:
           gradle-version: '8.14'
 
-      - name: Build debug APK (retry transient repository throttling)
+      - name: Build debug APK (mirror first, bounded retry)
         working-directory: AutoCapture
         shell: bash
         run: |
-          for attempt in 1 2 3; do
-            echo "Gradle build attempt ${attempt}/3"
-            if gradle --no-daemon --stacktrace assembleDebug; then
+          set -o pipefail
+          for attempt in 1 2 3 4; do
+            echo "Gradle build attempt ${attempt}/4"
+            if gradle --no-daemon --max-workers=2 --stacktrace assembleDebug; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep $((attempt * 20))
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 30))
+              echo "Build failed; waiting ${delay}s before retry (repository throttling/network may be transient)."
+              sleep "$delay"
             fi
           done
+          echo "All Gradle attempts failed; see dependency-resolution errors above."
           exit 1
 
       - name: Verify APK
