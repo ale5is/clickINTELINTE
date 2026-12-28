@@ -18,6 +18,7 @@ public final class DiagnosticLog {
 
     public static void i(Context context,String message) { write(context,Log.INFO,"I",message,null); }
     public static void w(Context context,String message) { write(context,Log.WARN,"W",message,null); }
+    public static void w(Context context,String message,Throwable error) { write(context,Log.WARN,"W",message,error); }
     public static void e(Context context,String message) { write(context,Log.ERROR,"E",message,null); }
     public static void e(Context context,String message,Throwable error) { write(context,Log.ERROR,"E",message,error); }
 
