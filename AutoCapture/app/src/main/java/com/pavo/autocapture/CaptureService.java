@@ -45,6 +45,9 @@ public class CaptureService extends Service {
         projection=m.getMediaProjection(i.getIntExtra(EXTRA_RESULT_CODE,Activity.RESULT_CANCELED),data);
         reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,2);
         display=projection.createVirtualDisplay("AutoCapture",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,handler);
+        projection.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() { stopSelf(); }
+        }, handler);
         running=true; showStop(); handler.postDelayed(this::cycle,800);
     }
     private void showStop() {
@@ -86,7 +89,7 @@ public class CaptureService extends Service {
         while(l<r-1&&col.test(l))l++; while(r>l+1&&col.test(r-1))r--;
         if(r-l<w/5||b-t<h/5)return new int[]{0,0,w,h}; return new int[]{l,t,r,b};
     }
-    private void save(Bitmap bm)throws Exception {
+    private boolean save(Bitmap bm)throws Exception {
         String name="AutoCapture_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".jpg";
         ContentValues v=new ContentValues();v.put(MediaStore.Images.Media.DISPLAY_NAME,name);v.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");
         v.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/AutoCapture");
