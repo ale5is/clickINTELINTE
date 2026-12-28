@@ -46,8 +46,12 @@ public class TapAccessibilityService extends AccessibilityService {
             DiagnosticLog.e(TapAccessibilityService.this,"No se inicia la pulsación sostenida: hay otro gesto activo");
             return false;
         }
-        holdPath=new Path();
-        holdPath.moveTo(x,y);
+        // A moveTo-only path has zero geometric length. Android may treat that
+        // as an instantaneous tap even when duration is 10 seconds, so the
+        // onCompleted callback arrives immediately and the continuation is
+        // cancelled. Use a sub-pixel out-and-back path: it has non-zero length
+        // for GestureDescription but returns to the exact configured point.
+        holdPath=createStationaryHoldPath(x,y);
         holdStroke=new GestureDescription.StrokeDescription(holdPath,0,HOLD_SEGMENT_MS,true);
         holdFailureCallback=failureCallback;
         holdReleaseCallback=null;
@@ -59,6 +63,14 @@ public class TapAccessibilityService extends AccessibilityService {
         }
         DiagnosticLog.i(TapAccessibilityService.this,"Pulsación sostenida iniciada en x="+x+" y="+y);
         return true;
+    }
+
+    private Path createStationaryHoldPath(float x,float y) {
+        Path path=new Path();
+        path.moveTo(x,y);
+        path.lineTo(x+0.25f,y);
+        path.lineTo(x,y);
+        return path;
     }
 
     private boolean dispatchHoldSegment(GestureDescription.StrokeDescription stroke) {
