@@ -15,6 +15,8 @@ import android.view.*;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class CaptureService extends Service {
     public static final String ACTION_START="com.pavo.autocapture.START";
@@ -26,6 +28,8 @@ public class CaptureService extends Service {
     private static final String CHANNEL="autocapture_capture", TAG="AutoCapture";
     private static final int MAX_CAPTURE_ATTEMPTS=5;
     private final Handler handler=new Handler(Looper.getMainLooper());
+    // Cropping/compression runs off the main thread; a single worker preserves order and bounds CPU use.
+    private final ExecutorService imageProcessor=Executors.newSingleThreadExecutor();
     private final Object cycleToken=new Object();
     private MediaProjection projection;
     private ImageReader reader;
@@ -105,7 +109,11 @@ public class CaptureService extends Service {
         float x=Math.min(width-1f,Math.max(0f,Math.min(1f,nx))*width);
         float y=Math.min(height-1f,Math.max(0f,Math.min(1f,ny))*height);
         TapAccessibilityService tap=TapAccessibilityService.instance;
-        if (tap==null || !tap.beginHold(x,y,success -> {
+        if (tap==null || !tap.beginHold(x,y,() -> {
+            if (!running || !busy) return;
+            DiagnosticLog.i(CaptureService.this,"Android confirmó la continuidad de la pulsación; comienza la captura");
+            postCycle(() -> captureAttempt(0),0L);
+        },success -> {
             if (!success && running) {
                 DiagnosticLog.e(CaptureService.this,"Android canceló la pulsación sostenida durante la captura");
                 pauseCycle();
@@ -116,8 +124,7 @@ public class CaptureService extends Service {
             return;
         }
         showPressMarker(x,y,"PRESIONANDO",Color.rgb(255,152,0));
-        DiagnosticLog.i(CaptureService.this,"Indicador PRESIONANDO visible; comienza captura, recorte y guardado");
-        postCycle(() -> captureAttempt(0),80L);
+        DiagnosticLog.i(CaptureService.this,"Pulsación iniciada; esperando confirmación de continuidad antes de capturar");
     }
 
     private void captureAttempt(int attempt) {
@@ -132,7 +139,7 @@ public class CaptureService extends Service {
     private void captureAttemptFrame(int attempt) {
         if (!prepared || !running) { restoreTapMarkerAfterCapture(); busy=false; return; }
         Image image=null;
-        Bitmap padded=null, frame=null, crop=null;
+        Bitmap padded=null, frame=null;
         try {
             image=reader.acquireLatestImage();
             if (image==null) { retryCapture(attempt,"MediaProjection todavía no entregó un frame"); return; }
@@ -142,27 +149,49 @@ public class CaptureService extends Service {
             padded=Bitmap.createBitmap(paddedWidth,height,Bitmap.Config.ARGB_8888);
             padded.copyPixelsFromBuffer(plane.getBuffer());
             frame=Bitmap.createBitmap(padded,0,0,width,height);
-            Rect bounds=detectImageBounds(frame);
-            if(bounds==null) throw new IllegalStateException("No se pudo identificar con seguridad la imagen central; no se guardará ni se pulsará");
-            crop=Bitmap.createBitmap(frame,bounds.left,bounds.top,bounds.width(),bounds.height());
-            DiagnosticLog.i(CaptureService.this,"Imagen detectada automáticamente: x="+bounds.left+" y="+bounds.top+" ancho="+bounds.width()+" alto="+bounds.height()+" de "+width+"x"+height);
-        } catch(Exception e) { DiagnosticLog.e(CaptureService.this,"Falló la captura o el recorte (intento "+(attempt+1)+")",e); }
-        finally {
+        } catch(Exception e) {
+            DiagnosticLog.e(CaptureService.this,"Falló la captura (intento "+(attempt+1)+")",e);
+        } finally {
             if (image!=null) image.close();
             if (padded!=null&&!padded.isRecycled()) padded.recycle();
-            if (frame!=null&&!frame.isRecycled()) frame.recycle();
             // Restore feedback only after the screenshot pixels have been copied.
             restoreTapMarkerAfterCapture();
         }
-        if (crop==null) { retryCapture(attempt,"No se obtuvo la zona de imagen"); return; }
-        boolean saved=false;
-        try { saved=save(crop); }
-        catch(Exception e) { DiagnosticLog.e(CaptureService.this,"No se pudo guardar la captura",e); }
-        finally { if (!crop.isRecycled()) crop.recycle(); }
-        if (!saved) { retryCapture(attempt,"El guardado de la zona no se confirmó"); return; }
-        successfulCaptures++;
-        updateNotification();
-        finishCycle();
+        if (frame==null) { retryCapture(attempt,"No se pudo copiar el fotograma de pantalla"); return; }
+
+        // Ownership of frame transfers to the worker. The interaction cycle can
+        // now release the hold and continue while crop detection/JPEG encoding runs.
+        final Bitmap capturedFrame=frame;
+        try {
+            imageProcessor.execute(() -> processCapturedFrame(capturedFrame));
+            DiagnosticLog.i(CaptureService.this,"Fotograma copiado; recorte y guardado continúan en segundo plano");
+            finishCycle();
+        } catch(Exception e) {
+            if (!capturedFrame.isRecycled()) capturedFrame.recycle();
+            DiagnosticLog.e(CaptureService.this,"No se pudo encolar el recorte en segundo plano",e);
+            pauseCycle();
+        }
+    }
+
+    private void processCapturedFrame(Bitmap frame) {
+        Bitmap crop=null;
+        try {
+            Rect bounds=detectImageBounds(frame);
+            if(bounds==null) throw new IllegalStateException("No se pudo identificar con seguridad la imagen central; no se guardará");
+            crop=Bitmap.createBitmap(frame,bounds.left,bounds.top,bounds.width(),bounds.height());
+            DiagnosticLog.i(CaptureService.this,"Imagen detectada automáticamente: x="+bounds.left+" y="+bounds.top+" ancho="+bounds.width()+" alto="+bounds.height()+" de "+width+"x"+height);
+            if(!save(crop)) throw new IllegalStateException("El guardado de la zona no se confirmó");
+            handler.post(() -> {
+                successfulCaptures++;
+                updateNotification();
+                DiagnosticLog.i(CaptureService.this,"Recorte y guardado en segundo plano completados");
+            });
+        } catch(Exception e) {
+            DiagnosticLog.e(CaptureService.this,"Falló el recorte o guardado en segundo plano",e);
+        } finally {
+            if(crop!=null&&!crop.isRecycled()) crop.recycle();
+            if(!frame.isRecycled()) frame.recycle();
+        }
     }
 
     /**
@@ -241,7 +270,7 @@ public class CaptureService extends Service {
             pauseCycle();
             return;
         }
-        DiagnosticLog.i(CaptureService.this,"Guardado confirmado; soltando la pantalla antes de la pulsación normal");
+        DiagnosticLog.i(CaptureService.this,"Fotograma capturado; recorte/guardado en segundo plano. Soltando la pantalla antes del toque normal");
         tap.releaseHold(released -> {
             if (!released) {
                 DiagnosticLog.e(CaptureService.this,"Android no confirmó la liberación de la pantalla; se pausa sin enviar otro toque");
@@ -416,6 +445,7 @@ public class CaptureService extends Service {
         if (display!=null) display.release();
         if (reader!=null) reader.close();
         if (projection!=null) projection.stop();
+        imageProcessor.shutdown();
         super.onDestroy();
     }
 }

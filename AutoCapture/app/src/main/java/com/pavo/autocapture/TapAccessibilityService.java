@@ -25,6 +25,8 @@ public class TapAccessibilityService extends AccessibilityService {
     private Path holdPath;
     private GestureDescription.StrokeDescription holdStroke;
     private Consumer<Boolean> holdFailureCallback;
+    private Runnable holdReadyCallback;
+    private boolean holdReadyReported;
     private Consumer<Boolean> holdReleaseCallback;
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
@@ -43,7 +45,7 @@ public class TapAccessibilityService extends AccessibilityService {
 
     /** Start a stationary touch. Each continuation is dispatched only after the
      * previous segment completes, so dispatchGesture cannot cancel an active segment. */
-    public boolean beginHold(float x,float y,Consumer<Boolean> failureCallback) {
+    public boolean beginHold(float x,float y,Runnable readyCallback,Consumer<Boolean> failureCallback) {
         if (holdActive || gestureInFlight) {
             DiagnosticLog.e(TapAccessibilityService.this,"No se inicia la pulsación sostenida: hay otro gesto activo");
             return false;
@@ -61,6 +63,8 @@ public class TapAccessibilityService extends AccessibilityService {
         DiagnosticLog.i(TapAccessibilityService.this,"Recorrido de pulsación validado: "+pathLength+" px; segmento="+HOLD_SEGMENT_MS+" ms");
         holdStroke=new GestureDescription.StrokeDescription(holdPath,0,HOLD_SEGMENT_MS,true);
         holdFailureCallback=failureCallback;
+        holdReadyCallback=readyCallback;
+        holdReadyReported=false;
         holdReleaseCallback=null;
         holdReleaseRequested=false;
         holdActive=true;
@@ -128,7 +132,17 @@ public class TapAccessibilityService extends AccessibilityService {
             GestureDescription.StrokeDescription next=
                 previous.continueStroke(new Path(holdPath),0,HOLD_SEGMENT_MS,true);
             holdStroke=next;
-            if (!dispatchHoldSegment(next)) failHold();
+            if (!dispatchHoldSegment(next)) {
+                failHold();
+                return;
+            }
+            // The first segment has completed for its full duration and Android
+            // accepted its continuation: only now is the sustained contact ready.
+            if (!holdReadyReported) {
+                holdReadyReported=true;
+                Runnable ready=holdReadyCallback;
+                if(ready!=null) ready.run();
+            }
         } catch(Exception e) {
             DiagnosticLog.e(TapAccessibilityService.this,"No se pudo continuar la pulsación sostenida",e);
             failHold();
@@ -212,6 +226,8 @@ public class TapAccessibilityService extends AccessibilityService {
         holdStroke=null;
         holdPath=null;
         holdFailureCallback=null;
+        holdReadyCallback=null;
+        holdReadyReported=false;
         holdReleaseCallback=null;
     }
 
