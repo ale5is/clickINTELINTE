@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.widget.*;
 
@@ -38,6 +40,23 @@ public class MainActivity extends Activity {
         interval=new EditText(this); interval.setHint("Segundos entre ciclos");
         interval.setText(String.valueOf(getSharedPreferences("settings",MODE_PRIVATE).getLong("interval",5)));
         interval.setInputType(2); root.addView(interval);
+        // Persist every valid edit, not only when the user prepares a new
+        // MediaProjection session. This also updates an already-running service.
+        interval.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) { }
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count) {
+                String value=s.toString().trim();
+                if(value.isEmpty()) return;
+                try {
+                    long seconds=Long.parseLong(value);
+                    long safe=Math.max(1,Math.min(3600,seconds));
+                    getSharedPreferences("settings",MODE_PRIVATE).edit().putLong("interval",safe).apply();
+                    Intent update=new Intent(MainActivity.this,CaptureService.class).setAction(CaptureService.ACTION_INTERVAL_CHANGED);
+                    startService(update);
+                } catch(NumberFormatException ignored) { }
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        });
         pointStatus=new TextView(this); pointStatus.setTextSize(15); pointStatus.setPadding(0,12,0,4); root.addView(pointStatus);
         Button chooseTap=new Button(this); chooseTap.setText("CONFIGURAR PUNTO DE PULSACIÓN");
         chooseTap.setOnClickListener(v->configureTapPoint()); root.addView(chooseTap);
@@ -109,7 +128,8 @@ public class MainActivity extends Activity {
         }
         long seconds;
         try { seconds=Long.parseLong(interval.getText().toString().trim()); } catch(Exception e) { seconds=5; }
-        getSharedPreferences("settings",MODE_PRIVATE).edit().putLong("interval",Math.max(1,Math.min(3600,seconds))).apply();
+        seconds=Math.max(1,Math.min(3600,seconds));
+        getSharedPreferences("settings",MODE_PRIVATE).edit().putLong("interval",seconds).apply();
         MediaProjectionManager manager=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
         startActivityForResult(manager.createScreenCaptureIntent(),REQUEST_CAPTURE);
     }

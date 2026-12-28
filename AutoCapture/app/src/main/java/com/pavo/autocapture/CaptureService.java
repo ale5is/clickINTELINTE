@@ -24,6 +24,7 @@ public class CaptureService extends Service {
     public static final String ACTION_RESUME="com.pavo.autocapture.RESUME";
     public static final String ACTION_STOP="com.pavo.autocapture.STOP";
     public static final String ACTION_SHUTDOWN="com.pavo.autocapture.SHUTDOWN";
+    public static final String ACTION_INTERVAL_CHANGED="com.pavo.autocapture.INTERVAL_CHANGED";
     public static final String EXTRA_RESULT_CODE="resultCode", EXTRA_DATA="projectionData";
     private static final String CHANNEL="autocapture_capture", TAG="AutoCapture";
     private static final int MAX_CAPTURE_ATTEMPTS=5;
@@ -50,6 +51,18 @@ public class CaptureService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         String action=intent==null?ACTION_START:intent.getAction();
         if (ACTION_SHUTDOWN.equals(action)) { stopSelf(); return START_NOT_STICKY; }
+        if (ACTION_INTERVAL_CHANGED.equals(action)) {
+            intervalMs=getSharedPreferences("settings",MODE_PRIVATE).getLong("interval",5L)*1000L;
+            DiagnosticLog.i(CaptureService.this,"Intervalo actualizado y persistido: "+(intervalMs/1000L)+" segundos");
+            // If the cycle is idle in its wait period, replace the pending
+            // deadline immediately. If it is busy, the new value is used at
+            // the next scheduling point after the current cycle.
+            if(running && !busy) {
+                handler.removeCallbacksAndMessages(cycleToken);
+                postCycle(this::startCycle,intervalMs);
+            }
+            return START_STICKY;
+        }
         if (ACTION_STOP.equals(action)) { pauseCycle(); return START_STICKY; }
         if (ACTION_RESUME.equals(action)) {
             if (!prepared) { DiagnosticLog.e(CaptureService.this,"No hay sesión de captura autorizada; abrí AutoCapture para preparar el permiso"); sendControl(FloatingControlService.ACTION_READY); return START_STICKY; }
