@@ -1,6 +1,10 @@
 package com.pavo.autocapture;
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -11,6 +15,10 @@ import android.view.Gravity;
 import android.widget.*;
 public class MainActivity extends Activity {
     public static final String ACTION_REQUEST_CAPTURE="com.pavo.autocapture.REQUEST_CAPTURE";
+    public static final String ACTION_POINT_SAVED="com.pavo.autocapture.POINT_SAVED";
+    private final BroadcastReceiver pointSavedReceiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){updateStatus();}
+    };
     private static final int REQUEST_CAPTURE=4102;
     private EditText interval;
     private TextView permissionStatus,pointStatus;
@@ -34,6 +42,16 @@ public class MainActivity extends Activity {
         Button start=new Button(this); start.setText("INICIAR"); start.setOnClickListener(v->startWithPermissions()); root.addView(start);
         Button stop=new Button(this); stop.setText("DETENER"); stop.setOnClickListener(v->startService(new Intent(this,CaptureService.class).setAction(CaptureService.ACTION_STOP))); root.addView(stop);
         setContentView(root); updateStatus();
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter filter=new IntentFilter(ACTION_POINT_SAVED);
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(pointSavedReceiver,filter,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pointSavedReceiver,filter);
+    }
+    @Override protected void onStop() {
+        try{unregisterReceiver(pointSavedReceiver);}catch(IllegalArgumentException ignored){}
+        super.onStop();
     }
     @Override protected void onResume() {
         super.onResume(); updateStatus();

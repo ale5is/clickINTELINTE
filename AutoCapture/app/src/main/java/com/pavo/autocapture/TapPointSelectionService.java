@@ -27,6 +27,7 @@ public class TapPointSelectionService extends Service {
             super.onDraw(canvas);canvas.drawColor(0x55000000);paint.setColor(Color.WHITE);paint.setTextSize(42f);paint.setTextAlign(Paint.Align.CENTER);
             canvas.drawText("Tocá la zona que querés pulsar",getWidth()/2f,100f,paint);paint.setTextSize(26f);
             canvas.drawText("La posición se guardará para los próximos ciclos",getWidth()/2f,145f,paint);
+            paint.setTextSize(22f);canvas.drawText("Tocá para guardar · mantené 1 s para cancelar",getWidth()/2f,185f,paint);
             if(sx>=0f){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(6f);paint.setColor(Color.YELLOW);canvas.drawCircle(sx,sy,34f,paint);
                 canvas.drawLine(sx-45f,sy,sx+45f,sy,paint);canvas.drawLine(sx,sy-45f,sx,sy+45f,paint);paint.setStyle(Paint.Style.FILL);
                 paint.setTextSize(30f);canvas.drawText("Zona guardada",getWidth()/2f,getHeight()-90f,paint);}
@@ -38,6 +39,7 @@ public class TapPointSelectionService extends Service {
                 sx=Math.max(0f,Math.min(1f,e.getX()/Math.max(1f,getWidth())));
                 sy=Math.max(0f,Math.min(1f,e.getY()/Math.max(1f,getHeight())));
                 getSharedPreferences("settings",MODE_PRIVATE).edit().putFloat("tap_x",sx).putFloat("tap_y",sy).apply();
+                Intent saved=new Intent(MainActivity.ACTION_POINT_SAVED);saved.setPackage(getPackageName());sendBroadcast(saved);
                 invalidate();handler.postDelayed(()->stopSelf(),900L);return true;
             }return true;
         }

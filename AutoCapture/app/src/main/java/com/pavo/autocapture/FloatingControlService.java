@@ -17,7 +17,11 @@ public class FloatingControlService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         String action=intent==null?ACTION_SHOW:intent.getAction();
-        if(ACTION_EXIT.equals(action)){startService(new Intent(this,CaptureService.class).setAction(CaptureService.ACTION_STOP));stopSelf();return START_NOT_STICKY;}
+        if(ACTION_EXIT.equals(action)){
+            getSharedPreferences("settings",MODE_PRIVATE).edit().putBoolean("floating_control_enabled",false).apply();
+            startService(new Intent(this,CaptureService.class).setAction(CaptureService.ACTION_STOP));stopSelf();return START_NOT_STICKY;
+        }
+        if(ACTION_SHOW.equals(action)) getSharedPreferences("settings",MODE_PRIVATE).edit().putBoolean("floating_control_enabled",true).apply();
         ensureForeground();
         if(ACTION_RUNNING.equals(action))running=true;
         if(ACTION_IDLE.equals(action))running=false;

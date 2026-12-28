@@ -53,6 +53,7 @@ public class CaptureService extends Service {
         } catch(Exception e){Log.e(TAG,"No se pudo iniciar la captura de pantalla",e);stopSelf();}
     }
     private void sendControl(String action) {
+        if(!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("floating_control_enabled",false)) return;
         try{startService(new Intent(this,FloatingControlService.class).setAction(action));}
         catch(Exception e){Log.w(TAG,"No se pudo actualizar el control flotante",e);}
     }
