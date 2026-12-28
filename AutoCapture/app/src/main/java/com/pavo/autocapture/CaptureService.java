@@ -179,7 +179,7 @@ public class CaptureService extends Service {
             Log.w(TAG,"Detector automático sin región fiable: mejor banda="+bestHeight+" px; mínimo="+minHeight+" px");
             return null;
         }
-        int padding=Math.max(2,h/500);
+        int padding=1;
         return new Rect(0,Math.max(0,bestTop-padding),w,Math.min(h,bestBottom+padding));
     }
 
