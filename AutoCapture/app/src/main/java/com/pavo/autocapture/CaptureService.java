@@ -32,7 +32,7 @@ public class CaptureService extends Service {
     private VirtualDisplay display;
     private View tapMarker;
     private WindowManager windowManager;
-    private boolean prepared, running, busy;
+    private boolean prepared, running, busy, tapDispatchPending;
     private int width,height,density,successfulCaptures;
     private long intervalMs=5000L;
 
@@ -197,6 +197,13 @@ public class CaptureService extends Service {
 
     private void finishCycle() {
         if (!running) { busy=false; return; }
+        // One successful capture may authorize exactly one tap. Keep this
+        // latch set until the accessibility callback completes.
+        if (tapDispatchPending) {
+            Log.w(TAG,"Pulsación duplicada bloqueada: ya hay una pulsación pendiente para este ciclo");
+            return;
+        }
+        tapDispatchPending=true;
         float nx=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_x",0.75f);
         float ny=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_y",0.5f);
         float x=Math.min(width-1f,Math.max(0f,Math.min(1f,nx))*width);
@@ -204,24 +211,32 @@ public class CaptureService extends Service {
         showTapMarker(x,y);
         TapAccessibilityService tap=TapAccessibilityService.instance;
         if (tap==null) {
+            tapDispatchPending=false;
             Log.e(TAG,"Accesibilidad no está conectada; se pausa sin fingir una pulsación");
             removeTapMarker(); pauseCycle(); return;
         }
-        postCycle(() -> tap.tap(x,y,success -> {
-            removeTapMarker();
-            if (!running) { busy=false; return; }
-            if (!success) {
-                Log.e(TAG,"Android no confirmó la pulsación; se pausa el ciclo");
-                pauseCycle(); return;
-            }
-            busy=false;
-            sendControl(FloatingControlService.ACTION_SHOW_CONTROL);
-            postCycle(this::startCycle,intervalMs);
-        }),120L);
+        final int dispatchGeneration=cycleGeneration;
+        postCycle(() -> {
+            if (!running || dispatchGeneration!=cycleGeneration || !tapDispatchPending) return;
+            Log.i(TAG,"Enviando única pulsación del ciclo; captura guardada="+successfulCaptures);
+            tap.tap(x,y,success -> {
+                tapDispatchPending=false;
+                removeTapMarker();
+                if (!running || dispatchGeneration!=cycleGeneration) { busy=false; return; }
+                if (!success) {
+                    Log.e(TAG,"Android no confirmó la pulsación; se pausa el ciclo");
+                    pauseCycle(); return;
+                }
+                Log.i(TAG,"Pulsación única confirmada por Android");
+                busy=false;
+                sendControl(FloatingControlService.ACTION_SHOW_CONTROL);
+                postCycle(this::startCycle,intervalMs);
+            });
+        },120L);
     }
 
     private void pauseCycle() {
-        running=false; busy=false; cycleGeneration++;
+        running=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken);
         sendControl(FloatingControlService.ACTION_READY);
         updateNotification();
@@ -292,7 +307,7 @@ public class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
-        running=false; prepared=false; busy=false; cycleGeneration++;
+        running=false; prepared=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken); removeTapMarker();
         sendControl(FloatingControlService.ACTION_IDLE);
         if (display!=null) display.release();
