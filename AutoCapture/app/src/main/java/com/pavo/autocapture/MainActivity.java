@@ -15,6 +15,7 @@ public class MainActivity extends Activity {
     private EditText interval;
     private TextView permissionStatus,pointStatus;
     private boolean requestFromFloating;
+    private boolean handlingFloatingRequest;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         requestFromFloating=ACTION_REQUEST_CAPTURE.equals(getIntent().getAction());
@@ -40,11 +41,20 @@ public class MainActivity extends Activity {
             try { startForegroundService(new Intent(this,FloatingControlService.class).setAction(FloatingControlService.ACTION_SHOW)); }
             catch(Exception e) { Toast.makeText(this,"No se pudo iniciar el control flotante: "+e.getMessage(),Toast.LENGTH_LONG).show(); }
         }
-        if(requestFromFloating) { requestFromFloating=false; getWindow().getDecorView().post(this::startWithPermissions); }
+        processFloatingRequest();
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
-        if(ACTION_REQUEST_CAPTURE.equals(intent.getAction())) requestFromFloating=true;
+        if(ACTION_REQUEST_CAPTURE.equals(intent.getAction())) { requestFromFloating=true; processFloatingRequest(); }
+    }
+    private void processFloatingRequest() {
+        if(!requestFromFloating || handlingFloatingRequest) return;
+        requestFromFloating=false; handlingFloatingRequest=true;
+        getWindow().getDecorView().post(() -> { handlingFloatingRequest=false; startWithPermissions(); });
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if(hasFocus) updateStatus();
     }
     private void updateStatus() {
         if(permissionStatus==null) return;

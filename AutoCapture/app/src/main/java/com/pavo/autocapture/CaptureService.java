@@ -97,7 +97,8 @@ public class CaptureService extends Service {
         if(!captureSucceeded){sendControl(FloatingControlService.ACTION_SHOW_CONTROL);busy=false;handler.postDelayed(this::startCycle,intervalMs);return;}
         float nx=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_x",0.75f);
         float ny=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_y",0.5f);
-        float x=Math.max(0f,Math.min(1f,nx))*width, y=Math.max(0f,Math.min(1f,ny))*height;
+        float x=Math.min(width-1f,Math.max(0f,Math.min(1f,nx))*width);
+        float y=Math.min(height-1f,Math.max(0f,Math.min(1f,ny))*height);
         showTapMarker(x,y);
         TapAccessibilityService tap=TapAccessibilityService.instance;
         if(tap==null){Log.e(TAG,"Accesibilidad no está conectada; no se ejecutó el toque");removeTapMarker();busy=false;handler.postDelayed(this::startCycle,intervalMs);return;}
