@@ -1,4 +1,5 @@
 name: AutoCapture Android APK
+# Build the latest crop-region and background-control implementation.
 
 on:
   workflow_dispatch:
