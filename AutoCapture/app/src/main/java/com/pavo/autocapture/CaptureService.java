@@ -220,9 +220,15 @@ public class CaptureService extends Service {
             if (!running || dispatchGeneration!=cycleGeneration || !tapDispatchPending) return;
             Log.i(TAG,"Enviando única pulsación del ciclo; captura guardada="+successfulCaptures);
             tap.tap(x,y,success -> {
+                // Ignore stale callbacks after STOP/RESUME; they must never
+                // unlock or alter a newer cycle's tap latch.
+                if (dispatchGeneration!=cycleGeneration) {
+                    Log.i(TAG,"Resultado de pulsación antigua ignorado; el ciclo ya cambió");
+                    return;
+                }
                 tapDispatchPending=false;
                 removeTapMarker();
-                if (!running || dispatchGeneration!=cycleGeneration) { busy=false; return; }
+                if (!running) { busy=false; return; }
                 if (!success) {
                     Log.e(TAG,"Android no confirmó la pulsación; se pausa el ciclo");
                     pauseCycle(); return;
@@ -238,6 +244,7 @@ public class CaptureService extends Service {
     private void pauseCycle() {
         running=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken);
+        removeTapMarker();
         sendControl(FloatingControlService.ACTION_READY);
         updateNotification();
     }
