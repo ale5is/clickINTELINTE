@@ -90,7 +90,28 @@ public class CaptureService extends Service {
         if (!prepared || !running || busy) return;
         busy=true;
         sendControl(FloatingControlService.ACTION_HIDE);
-        postCycle(() -> captureAttempt(0),350L);
+        postCycle(this::beginHoldForCycle,350L);
+    }
+
+    private void beginHoldForCycle() {
+        if (!running || !busy) return;
+        float nx=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_x",0.75f);
+        float ny=getSharedPreferences("settings",MODE_PRIVATE).getFloat("tap_y",0.5f);
+        float x=Math.min(width-1f,Math.max(0f,Math.min(1f,nx))*width);
+        float y=Math.min(height-1f,Math.max(0f,Math.min(1f,ny))*height);
+        TapAccessibilityService tap=TapAccessibilityService.instance;
+        if (tap==null || !tap.beginHold(x,y,success -> {
+            if (!success && running) {
+                Log.e(TAG,"Android canceló la pulsación sostenida durante la captura");
+                pauseCycle();
+            }
+        })) {
+            Log.e(TAG,"No se pudo iniciar la pulsación sostenida; se pausa sin capturar");
+            pauseCycle();
+            return;
+        }
+        Log.i(TAG,"Pantalla mantenida presionada; comienza captura, recorte y guardado");
+        postCycle(() -> captureAttempt(0),80L);
     }
 
     private void captureAttempt(int attempt) {
@@ -197,8 +218,27 @@ public class CaptureService extends Service {
 
     private void finishCycle() {
         if (!running) { busy=false; return; }
-        // One successful capture may authorize exactly one tap. Keep this
-        // latch set until the accessibility callback completes.
+        TapAccessibilityService tap=TapAccessibilityService.instance;
+        if (tap==null) {
+            Log.e(TAG,"Accesibilidad se desconectó antes de soltar la pantalla; se pausa");
+            pauseCycle();
+            return;
+        }
+        Log.i(TAG,"Guardado confirmado; soltando la pantalla antes de la pulsación normal");
+        tap.releaseHold(released -> {
+            if (!released) {
+                Log.e(TAG,"Android no confirmó la liberación de la pantalla; se pausa sin enviar otro toque");
+                pauseCycle();
+                return;
+            }
+            if (running) dispatchTapAfterHold();
+        });
+    }
+
+    private void dispatchTapAfterHold() {
+        if (!running) { busy=false; return; }
+        // One successful capture authorizes exactly one normal tap, only after
+        // Android confirms that the sustained press has been released.
         if (tapDispatchPending) {
             Log.w(TAG,"Pulsación duplicada bloqueada: ya hay una pulsación pendiente para este ciclo");
             return;
@@ -242,6 +282,8 @@ public class CaptureService extends Service {
     }
 
     private void pauseCycle() {
+        TapAccessibilityService accessibility=TapAccessibilityService.instance;
+        if (accessibility!=null) accessibility.releaseHold(ignored -> { });
         running=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken);
         removeTapMarker();
@@ -314,6 +356,8 @@ public class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
+        TapAccessibilityService accessibility=TapAccessibilityService.instance;
+        if (accessibility!=null) accessibility.releaseHold(ignored -> { });
         running=false; prepared=false; busy=false; tapDispatchPending=false; cycleGeneration++;
         handler.removeCallbacksAndMessages(cycleToken); removeTapMarker();
         sendControl(FloatingControlService.ACTION_IDLE);
